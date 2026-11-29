@@ -48,7 +48,7 @@ WARN     = -Wall -Wno-unused -Wno-unused-parameter -Wno-sign-compare -Wno-missin
            -Wno-unknown-warning-option -Wno-misleading-indentation \
            -Werror=implicit-function-declaration -Werror=int-conversion \
            -Werror=return-type -Werror=pointer-to-int-cast -Werror=int-to-pointer-cast
-BASE_CFLAGS = $(OPT) -std=gnu99 -fgnu89-inline -DNDEBUG -DUSE_SDL -fno-strict-aliasing -ffp-contract=off \
+BASE_CFLAGS = $(OPT) -std=gnu99 -fgnu89-inline -fno-common -DNDEBUG -DUSE_SDL -fno-strict-aliasing -ffp-contract=off \
               $(WARN) $(SDL_CFLAGS) $(ZLIB_CFLAGS)
 
 ifeq ($(PLATFORM),darwin)

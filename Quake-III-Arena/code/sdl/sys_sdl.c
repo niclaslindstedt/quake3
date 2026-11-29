@@ -69,7 +69,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 
 // Structure containing functions exported from refresh DLL
-refexport_t re;
+// SDL port: defined in client/cl_main.c (a duplicate tentative definition here)
 
 unsigned  sys_frame_time;
 
