@@ -51,7 +51,7 @@ void VM_VmProfile_f( void );
 // converts a VM pointer to a C pointer and
 // checks to make sure that the range is acceptable
 void	*VM_VM2C( vmptr_t p, int length ) {
-	return (void *)p;
+	return (void *)(intptr_t)p; // SDL port: 64-bit
 }
 
 void VM_Debug( int level ) {
@@ -163,7 +163,7 @@ const char *VM_SymbolForCompiledPointer( vm_t *vm, void *code ) {
 
 	// find which original instruction it is after
 	for ( i = 0 ; i < vm->codeLength ; i++ ) {
-		if ( (void *)vm->instructionPointers[i] > code ) {
+		if ( (void *)(intptr_t)vm->instructionPointers[i] > code ) { // SDL port: 64-bit
 			break;
 		}
 	}
@@ -490,6 +490,13 @@ vm_t *VM_Create( const char *module, int (*systemCalls)(int *),
 		interpret = VMI_COMPILED;
 	}
 
+#if !id386 && !idppc
+	// SDL port: there is no QVM compiler for x86_64 / arm64, use the interpreter
+	if ( interpret >= VMI_COMPILED ) {
+		interpret = VMI_BYTECODE;
+	}
+#endif
+
 	// load the image
 	Com_sprintf( filename, sizeof(filename), "vm/%s.qvm", vm->name );
 	Com_Printf( "Loading vm file %s.\n", filename );
@@ -698,10 +705,23 @@ int	QDECL VM_Call( vm_t *vm, int callnum, ... ) {
                             args[4],  args[5],  args[6], args[7],
                             args[8],  args[9], args[10], args[11],
                             args[12], args[13], args[14], args[15]);
-	} else if ( vm->compiled ) {
-		r = VM_CallCompiled( vm, &callnum );
 	} else {
-		r = VM_CallInterpreted( vm, &callnum );
+		// SDL port: the original passed &callnum, relying on the varargs to follow it
+		// on the stack (32-bit cdecl); on x86_64 / arm64 they don't, so copy them
+		int callargs[17];
+
+		callargs[0] = callnum;
+		va_start(ap, callnum);
+		for (i = 1; i < sizeof (callargs) / sizeof (callargs[i]); i++) {
+			callargs[i] = va_arg(ap, int);
+		}
+		va_end(ap);
+
+		if ( vm->compiled ) {
+			r = VM_CallCompiled( vm, callargs );
+		} else {
+			r = VM_CallInterpreted( vm, callargs );
+		}
 	}
 
 	if ( oldVM != NULL ) // bk001220 - assert(currentVM!=NULL) for oldVM==NULL

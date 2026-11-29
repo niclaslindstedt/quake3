@@ -372,8 +372,9 @@ int BotNextConsoleMessage(int chatstate, bot_consolemessage_t *cm)
 	if (!cs) return 0;
 	if (cs->firstmessage)
 	{
-		Com_Memcpy(cm, cs->firstmessage, sizeof(bot_consolemessage_t));
-		cm->next = cm->prev = NULL;
+		// SDL port: cm is in the game QVM, whose struct has 4-byte pointers; copy the
+		// data members only (copying sizeof() and clearing prev/next overran it on 64-bit)
+		Com_Memcpy(cm, cs->firstmessage, (size_t)&((bot_consolemessage_t *)0)->prev);
 		return cm->handle;
 	} //end if
 	return 0;

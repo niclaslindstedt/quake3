@@ -30,6 +30,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <GL/gl.h>
 
+#elif defined( USE_SDL ) && defined( __APPLE__ )	// SDL port
+
+#include <OpenGL/gl.h>
+
+#elif defined( USE_SDL )	// SDL port (Linux)
+
+#include <GL/gl.h>
+
 #elif defined( _WIN32 )
 
 #pragma warning (disable: 4201)
@@ -91,7 +99,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define GL_TEXTURE3_ARB                     0x84C3
 
 // NOTE: some Linux platforms would need those prototypes
-#if defined(MACOS_X)
+#if defined(MACOS_X) || ( defined( USE_SDL ) && defined( __APPLE__ ) )	// SDL port: <OpenGL/gl.h> has no PFN types
 typedef void (APIENTRY * PFNGLMULTITEXCOORD1DARBPROC) (GLenum target, GLdouble s);
 typedef void (APIENTRY * PFNGLMULTITEXCOORD1DVARBPROC) (GLenum target, const GLdouble *v);
 typedef void (APIENTRY * PFNGLMULTITEXCOORD1FARBPROC) (GLenum target, GLfloat s);
@@ -157,7 +165,8 @@ extern	void ( APIENTRY * qglUnlockArraysEXT) (void);
 //===========================================================================
 
 // non-windows systems will just redefine qgl* to gl*
-#if !defined( _WIN32 ) && !defined(MACOS_X) && !defined( __linux__ ) && !defined( __FreeBSD__ ) // rb010123
+// SDL port: also with USE_SDL, which links GL directly (sdl/sdl_qgl.c)
+#if defined( USE_SDL ) || ( !defined( _WIN32 ) && !defined(MACOS_X) && !defined( __linux__ ) && !defined( __FreeBSD__ ) ) // rb010123
 
 #include "qgl_linked.h"
 

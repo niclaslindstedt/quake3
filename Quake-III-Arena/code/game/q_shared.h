@@ -87,6 +87,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <time.h>
 #include <ctype.h>
 #include <limits.h>
+#include <stdint.h>	// SDL port: intptr_t for 64-bit casts
 
 #endif
 
@@ -238,6 +239,36 @@ static inline float LittleFloat (const float l) { return FloatSwap(&l); }
 
 #endif
 
+//======================= macOS (SDL port) DEFINES ======================
+
+// SDL port: modern macOS on x86_64 / arm64 (MACOS_X above is id's PowerPC port)
+#if defined(__APPLE__) && !defined(MACOS_X)
+
+#define stricmp strcasecmp
+
+#define	MAC_STATIC
+#define ID_INLINE inline 
+
+#if defined __aarch64__ || defined __arm64__
+#define	CPUSTRING	"macos-arm64"
+#elif defined __x86_64__
+#define	CPUSTRING	"macos-x86_64"
+#else
+#define	CPUSTRING	"macos-other"
+#endif
+
+#define	PATH_SEP '/'
+
+// little endian
+inline static short BigShort( short l) { return ShortSwap(l); }
+#define LittleShort
+inline static int BigLong(int l) { return LongSwap(l); }
+#define LittleLong
+inline static float BigFloat(const float *l) { return FloatSwap(l); }
+#define LittleFloat
+
+#endif
+
 //======================= LINUX DEFINES =================================
 
 // the mac compiler can't handle >32k of locals, so we
@@ -252,6 +283,10 @@ static inline float LittleFloat (const float l) { return FloatSwap(&l); }
 
 #ifdef __i386__
 #define	CPUSTRING	"linux-i386"
+#elif defined __x86_64__	// SDL port
+#define	CPUSTRING	"linux-x86_64"
+#elif defined __aarch64__	// SDL port
+#define	CPUSTRING	"linux-aarch64"
 #elif defined __axp__
 #define	CPUSTRING	"linux-alpha"
 #else

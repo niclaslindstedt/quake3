@@ -1043,7 +1043,7 @@ int CL_UISystemCalls( int *args ) {
 		return 0;
 
 	case UI_STRNCPY:
-		return (int)strncpy( VMA(1), VMA(2), args[3] );
+		return (int)(intptr_t)strncpy( VMA(1), VMA(2), args[3] ); // SDL port: 64-bit (the value is meaningless to the VM either way)
 
 	case UI_SIN:
 		return FloatAsInt( sin( VMF(1) ) );

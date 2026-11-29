@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifdef __linux__
 #include <netinet/in.h>
 #else
-#if defined(MACOS_X)
+#if defined(MACOS_X) || defined(__APPLE__)	// SDL port: modern macOS
 #include <netinet/in.h>
 #else
 #include <winsock.h>
@@ -930,7 +930,7 @@ void *Z_TagMalloc( int size, int tag ) {
 	//
 	size += sizeof(memblock_t);	// account for size of block header
 	size += 4;					// space for memory trash tester
-	size = (size + 3) & ~3;		// align to 32 bit boundary
+	size = (size + sizeof(void *) - 1) & ~(sizeof(void *) - 1);		// align to pointer size (SDL port: was 4, memblock_t holds pointers)
 	
 	base = rover = zone->rover;
 	start = base->prev;
@@ -1527,7 +1527,7 @@ void Com_InitHunkMemory( void ) {
 		Com_Error( ERR_FATAL, "Hunk data failed to allocate %i megs", s_hunkTotal / (1024*1024) );
 	}
 	// cacheline align
-	s_hunkData = (byte *) ( ( (int)s_hunkData + 31 ) & ~31 );
+	s_hunkData = (byte *) ( ( (intptr_t)s_hunkData + 31 ) & ~31 );	// SDL port: 64-bit
 	Hunk_Clear();
 
 	Cmd_AddCommand( "meminfo", Com_Meminfo_f );
