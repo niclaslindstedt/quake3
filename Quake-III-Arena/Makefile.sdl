@@ -44,7 +44,7 @@ ZLIB_LIBS   := $(shell $(PKG_CONFIG) --libs zlib 2>/dev/null || echo -lz)
 OPT      ?= -O2 -g
 WARN     = -Wall -Wno-unused -Wno-unused-parameter -Wno-sign-compare -Wno-missing-braces \
            -Wno-parentheses -Wno-pointer-sign -Wno-char-subscripts -Wno-format \
-           -Wno-dangling-else -Wno-strict-prototypes -Wno-deprecated-non-prototype \
+           -Wno-dangling-else -Wno-unused-result -Wno-strict-prototypes -Wno-deprecated-non-prototype \
            -Wno-unknown-warning-option -Wno-misleading-indentation \
            -Werror=implicit-function-declaration -Werror=int-conversion \
            -Werror=return-type -Werror=pointer-to-int-cast -Werror=int-to-pointer-cast

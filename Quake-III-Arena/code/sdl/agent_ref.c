@@ -86,7 +86,7 @@ static void CollectStats( void ) {
 	AddStat( "triangles", backEnd.pc.c_indexes / 3 );
 	AddStat( "triangles_total", backEnd.pc.c_totalIndexes / 3 );	// incl. extra passes
 	AddStat( "texture_mb", R_SumOfUsedImages() / 1000000.0 );
-	AddStat( "overdraw", glConfig.vidWidth * glConfig.vidHeight ?
+	AddStat( "overdraw", ( glConfig.vidWidth * glConfig.vidHeight ) > 0 ?
 		backEnd.pc.c_overDraw / (double)( glConfig.vidWidth * glConfig.vidHeight ) : 0 );
 	// r_speeds 2: culling of patches and md3 models
 	AddStat( "cull_patch_sphere_in", fe_pc.c_sphere_cull_patch_in );
