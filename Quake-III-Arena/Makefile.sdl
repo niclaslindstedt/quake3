@@ -1,0 +1,279 @@
+# Makefile.sdl -- SDL2 build of the Quake III Arena GPL source for macOS and Linux.
+# NOT part of id's release (their unix build used cons: code/unix/Conscript-*).
+#
+#   make -f Makefile.sdl                 engine (build-<os>/quake3) and game QVMs
+#   make -f Makefile.sdl install INSTALLDIR=..
+#                                        copy quake3 and baseq3/vm-gpl.pk3 to INSTALLDIR
+#
+# The engine runs the game modules (qagame, cgame, ui) as QVM bytecode in id's
+# interpreter.  The QVMs are compiled from code/game, code/cgame and code/q3_ui
+# with id's own lcc (lcc/, bytecode target) and q3asm (q3asm/), which are built
+# for the host first, and packed into vm-gpl.pk3.  That pak sorts after
+# pak0-pak8, so the engine loads these QVMs instead of the ones in id's paks.
+
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+  PLATFORM = darwin
+else
+  PLATFORM = linux
+endif
+
+B          ?= build-$(PLATFORM)
+INSTALLDIR ?= .
+CC         ?= cc
+CXX        ?= c++
+ifeq ($(origin CC),default)
+  CC = cc
+endif
+ifeq ($(origin CXX),default)
+  CXX = c++
+endif
+PKG_CONFIG ?= pkg-config
+
+CODE = code
+
+SDL_CFLAGS := $(shell sdl2-config --cflags)
+SDL_LIBS   := $(shell sdl2-config --libs)
+ZLIB_CFLAGS := $(shell $(PKG_CONFIG) --cflags zlib 2>/dev/null)
+ZLIB_LIBS   := $(shell $(PKG_CONFIG) --libs zlib 2>/dev/null || echo -lz)
+
+# -fno-strict-aliasing: id's code type-puns freely (floats as ints, ...)
+# -ffp-contract=off:    no fused multiply-add, like the original x87/SSE code
+# -fgnu89-inline:       id's "inline" functions follow the old gcc semantics
+# -DNDEBUG:             release build, as id shipped it
+OPT      ?= -O2 -g
+WARN     = -Wall -Wno-unused -Wno-unused-parameter -Wno-sign-compare -Wno-missing-braces \
+           -Wno-parentheses -Wno-pointer-sign -Wno-char-subscripts -Wno-format \
+           -Wno-dangling-else -Wno-strict-prototypes -Wno-deprecated-non-prototype \
+           -Wno-unknown-warning-option -Wno-misleading-indentation \
+           -Werror=implicit-function-declaration -Werror=int-conversion \
+           -Werror=return-type -Werror=pointer-to-int-cast -Werror=int-to-pointer-cast
+BASE_CFLAGS = $(OPT) -std=gnu99 -fgnu89-inline -DNDEBUG -DUSE_SDL -fno-strict-aliasing -ffp-contract=off \
+              $(WARN) $(SDL_CFLAGS) $(ZLIB_CFLAGS)
+
+ifeq ($(PLATFORM),darwin)
+  BASE_CFLAGS += -DGL_SILENCE_DEPRECATION -Wno-deprecated-declarations
+  GL_LIBS = -framework OpenGL
+else
+  GL_LIBS = -lGL
+  ifneq ($(findstring gcc,$(CC)),)
+    # gcc has no separate warning for id's char ** -> const char ** assignments
+    BASE_CFLAGS += -Wno-incompatible-pointer-types -Wno-error=incompatible-pointer-types
+  endif
+endif
+
+LIBS = $(SDL_LIBS) $(GL_LIBS) $(ZLIB_LIBS) -lm -ldl -lpthread
+
+# ---------------------------------------------------------------------------
+# engine (file lists from code/unix/Conscript-client)
+
+RENDERER = tr_animation tr_backend tr_bsp tr_cmds tr_curve tr_flares tr_font tr_image \
+           tr_init tr_light tr_main tr_marks tr_mesh tr_model tr_noise tr_scene tr_shade \
+           tr_shade_calc tr_shader tr_shadows tr_sky tr_surface tr_world
+CLIENT   = cl_cgame cl_cin cl_console cl_input cl_keys cl_main cl_net_chan cl_parse cl_scrn cl_ui \
+           snd_adpcm snd_dma snd_mem snd_mix snd_wavelet
+QCOMMON  = cm_load cm_patch cm_polylib cm_test cm_trace cmd common cvar files md4 msg net_chan \
+           huffman unzip vm vm_interpreted
+SERVER   = sv_bot sv_ccmds sv_client sv_game sv_init sv_main sv_net_chan sv_snapshot sv_world
+BOTLIB   = be_aas_bspq3 be_aas_cluster be_aas_debug be_aas_entity be_aas_file be_aas_main \
+           be_aas_move be_aas_optimize be_aas_reach be_aas_route be_aas_routealt be_aas_sample \
+           be_ai_char be_ai_chat be_ai_gen be_ai_goal be_ai_move be_ai_weap be_ai_weight be_ea \
+           be_interface l_crc l_libvar l_log l_memory l_precomp l_script l_struct
+JPEG     = jcapimin jchuff jcinit jccoefct jccolor jfdctflt jcdctmgr jcphuff jcmainct jcmarker \
+           jcmaster jcomapi jcparam jcprepct jcsample jdapimin jdapistd jdatasrc jdcoefct jdcolor \
+           jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster jdpostct jdsample jdtrans jerror \
+           jidctflt jmemmgr jmemnobs jutils
+SPLINES  = math_angles math_matrix math_quaternion math_vector q_parse q_shared splines util_str
+UNIX     = unix_shared unix_net
+ifeq ($(PLATFORM),linux)
+  UNIX  += linux_common
+endif
+SDL      = sys_sdl sdl_glimp sdl_input sdl_snd sdl_qgl vm_none agent agent_ref agent_sv
+
+ENGINE_OBJS = $(B)/engine/game/q_shared.o $(B)/engine/game/q_math.o \
+              $(RENDERER:%=$(B)/engine/renderer/%.o) $(CLIENT:%=$(B)/engine/client/%.o) \
+              $(QCOMMON:%=$(B)/engine/qcommon/%.o) $(SERVER:%=$(B)/engine/server/%.o) \
+              $(UNIX:%=$(B)/engine/unix/%.o) $(SDL:%=$(B)/engine/sdl/%.o)
+# static libraries as in Conscript-client (only the referenced members are linked)
+ENGINE_LIBS = $(B)/engine/botlib.a $(B)/engine/jpeglib.a $(B)/engine/splines.a
+ALL_OBJS    = $(ENGINE_OBJS) $(BOTLIB:%=$(B)/engine/botlib/%.o) $(JPEG:%=$(B)/engine/jpeg-6/%.o) \
+              $(SPLINES:%=$(B)/engine/splines/%.o)
+
+$(B)/engine/botlib.a: $(BOTLIB:%=$(B)/engine/botlib/%.o)
+$(B)/engine/jpeglib.a: $(JPEG:%=$(B)/engine/jpeg-6/%.o)
+$(B)/engine/splines.a: $(SPLINES:%=$(B)/engine/splines/%.o)
+$(B)/engine/%.a:
+	@rm -f $@
+	@ar rcs $@ $^
+
+$(B)/engine/botlib/%.o: CFLAGS_EXTRA = -DBOTLIB
+
+$(B)/engine/%.o: $(CODE)/%.c
+	@mkdir -p $(dir $@)
+	@echo "  CC      $<"
+	@$(CC) $(BASE_CFLAGS) $(CFLAGS_EXTRA) -MMD -c -o $@ $<
+
+$(B)/engine/splines/%.o: $(CODE)/splines/%.cpp
+	@mkdir -p $(dir $@)
+	@echo "  CXX     $<"
+	@$(CXX) $(OPT) -DNDEBUG -fno-strict-aliasing -ffp-contract=off -w -MMD -c -o $@ $<
+
+$(B)/quake3: $(ENGINE_OBJS) $(ENGINE_LIBS)
+	@echo "  LINK    $@"
+	@$(CXX) -o $@ $(ENGINE_OBJS) $(ENGINE_LIBS) $(LIBS)
+
+# ---------------------------------------------------------------------------
+# host tools: id's lcc (q3lcc driver, q3cpp, q3rcc with the bytecode target) and q3asm
+
+T = $(B)/tools
+TOOLS_CFLAGS = -O2 -std=gnu89 -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-strict-aliasing
+
+LCC_RCC = alloc bind dag decl enode error expr event init inits input lex list main output \
+          prof profio simp stmt string sym trace tree types null symbolic gen bytecode stab
+LCC_GEN = dagcheck alpha mips sparc x86 x86linux
+LCC_CPP = cpp lex nlist tokens macro eval include hideset getopt unix
+
+$(T)/lburg/%.o: lcc/lburg/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(TOOLS_CFLAGS) -Ilcc/lburg -c -o $@ $<
+$(T)/q3lburg: $(T)/lburg/lburg.o $(T)/lburg/gram.o
+	@echo "  TOOL    $@"
+	@$(CC) -o $@ $^
+
+$(T)/rcc/%.c: lcc/src/%.md $(T)/q3lburg
+	@mkdir -p $(dir $@)
+	@$(T)/q3lburg $< $@
+$(T)/rcc/%.o: lcc/src/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(TOOLS_CFLAGS) -Ilcc/src -c -o $@ $<
+$(T)/rcc/%.o: $(T)/rcc/%.c
+	@$(CC) $(TOOLS_CFLAGS) -Ilcc/src -c -o $@ $<
+$(T)/q3rcc: $(LCC_RCC:%=$(T)/rcc/%.o) $(LCC_GEN:%=$(T)/rcc/%.o)
+	@echo "  TOOL    $@"
+	@$(CC) -o $@ $^
+
+$(T)/cpp/%.o: lcc/cpp/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(TOOLS_CFLAGS) -Ilcc/cpp -c -o $@ $<
+$(T)/q3cpp: $(LCC_CPP:%=$(T)/cpp/%.o)
+	@echo "  TOOL    $@"
+	@$(CC) -o $@ $^
+
+# the driver runs $(LCCDIR)q3cpp and $(LCCDIR)q3rcc (lcc/etc/linux.c)
+$(T)/etc/lcc.o: lcc/etc/lcc.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(TOOLS_CFLAGS) -DTEMPDIR=\"/tmp\" -c -o $@ $<
+$(T)/etc/host.o: lcc/etc/linux.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(TOOLS_CFLAGS) -DLCCDIR=\"$(abspath $(T))/\" -DSYSTEM=\"/nonexistent/\" -c -o $@ $<
+$(T)/q3lcc: $(T)/etc/lcc.o $(T)/etc/host.o $(T)/q3cpp $(T)/q3rcc
+	@echo "  TOOL    $@"
+	@$(CC) -o $@ $(T)/etc/lcc.o $(T)/etc/host.o
+
+$(T)/q3asm: q3asm/q3asm.c q3asm/cmdlib.c
+	@mkdir -p $(dir $@)
+	@echo "  TOOL    $@"
+	@$(CC) $(TOOLS_CFLAGS) -o $@ $^
+
+# ---------------------------------------------------------------------------
+# game QVMs (file lists from code/game/game.q3asm, code/cgame/cgame.q3asm,
+# code/q3_ui/q3_ui.q3asm; the *_syscalls.asm stubs come first after the main file)
+
+Q3LCC = $(T)/q3lcc -DQ3_VM -S -Wf-target=bytecode -Wf-g -w
+
+GAME_SRC  = game/g_main game/g_syscalls.asm game/bg_misc game/bg_lib game/bg_pmove game/bg_slidemove \
+            game/q_math game/q_shared game/ai_dmnet game/ai_dmq3 game/ai_team game/ai_main \
+            game/ai_chat game/ai_cmd game/ai_vcmd game/g_active game/g_arenas game/g_bot \
+            game/g_client game/g_cmds game/g_combat game/g_items game/g_mem game/g_misc \
+            game/g_missile game/g_mover game/g_session game/g_spawn game/g_svcmds game/g_target \
+            game/g_team game/g_trigger game/g_utils game/g_weapon
+CGAME_SRC = cgame/cg_main cgame/cg_syscalls.asm game/bg_misc game/bg_pmove game/bg_slidemove \
+            game/bg_lib game/q_math game/q_shared cgame/cg_consolecmds cgame/cg_draw \
+            cgame/cg_drawtools cgame/cg_effects cgame/cg_ents cgame/cg_event cgame/cg_info \
+            cgame/cg_localents cgame/cg_marks cgame/cg_players cgame/cg_playerstate \
+            cgame/cg_predict cgame/cg_scoreboard cgame/cg_servercmds cgame/cg_snapshot \
+            cgame/cg_view cgame/cg_weapons
+UI_SRC    = q3_ui/ui_main ui/ui_syscalls.asm q3_ui/ui_gameinfo q3_ui/ui_atoms q3_ui/ui_cinematics \
+            q3_ui/ui_connect q3_ui/ui_controls2 q3_ui/ui_demo2 q3_ui/ui_mfield q3_ui/ui_credits \
+            q3_ui/ui_menu q3_ui/ui_ingame q3_ui/ui_confirm q3_ui/ui_setup q3_ui/ui_options \
+            q3_ui/ui_display q3_ui/ui_sound q3_ui/ui_network q3_ui/ui_playermodel \
+            q3_ui/ui_players q3_ui/ui_playersettings q3_ui/ui_preferences q3_ui/ui_qmenu \
+            q3_ui/ui_serverinfo q3_ui/ui_servers2 q3_ui/ui_sparena q3_ui/ui_specifyserver \
+            q3_ui/ui_sppostgame q3_ui/ui_splevel q3_ui/ui_spskill q3_ui/ui_startserver \
+            q3_ui/ui_team q3_ui/ui_video q3_ui/ui_addbots q3_ui/ui_removebots \
+            q3_ui/ui_teamorders q3_ui/ui_cdkey q3_ui/ui_mods game/bg_misc game/bg_lib \
+            game/q_math game/q_shared
+
+# objects: <module>/<dir>/<file>.asm; *.asm sources are copied as they are
+qvm_asm = $(foreach f,$(2),$(B)/qvm/$(1)/$(f)$(if $(filter %.asm,$(f)),,.asm))
+GAME_ASM  = $(call qvm_asm,qagame,$(GAME_SRC))
+CGAME_ASM = $(call qvm_asm,cgame,$(CGAME_SRC))
+UI_ASM    = $(call qvm_asm,ui,$(UI_SRC))
+
+VM_INC = -I$(CODE)/cgame -I$(CODE)/game -I$(CODE)/q3_ui
+
+$(B)/qvm/qagame/%.asm: $(CODE)/%.c $(T)/q3lcc
+	@mkdir -p $(dir $@)
+	@echo "  Q3LCC   $<"
+	@$(Q3LCC) $(VM_INC) -o $@ $<
+$(B)/qvm/cgame/%.asm: $(CODE)/%.c $(T)/q3lcc
+	@mkdir -p $(dir $@)
+	@echo "  Q3LCC   $<"
+	@$(Q3LCC) -DCGAME $(VM_INC) -o $@ $<
+$(B)/qvm/ui/%.asm: $(CODE)/%.c $(T)/q3lcc
+	@mkdir -p $(dir $@)
+	@echo "  Q3LCC   $<"
+	@$(Q3LCC) $(VM_INC) -o $@ $<
+$(B)/qvm/%.asm: $(CODE)/%.asm
+	@mkdir -p $(dir $@)
+	@cp $< $@
+$(B)/qvm/qagame/game/g_syscalls.asm: $(CODE)/game/g_syscalls.asm
+	@mkdir -p $(dir $@)
+	@cp $< $@
+$(B)/qvm/cgame/cgame/cg_syscalls.asm: $(CODE)/cgame/cg_syscalls.asm
+	@mkdir -p $(dir $@)
+	@cp $< $@
+$(B)/qvm/ui/ui/ui_syscalls.asm: $(CODE)/ui/ui_syscalls.asm
+	@mkdir -p $(dir $@)
+	@cp $< $@
+
+$(B)/pk3/vm/qagame.qvm: $(GAME_ASM) $(T)/q3asm
+	@mkdir -p $(dir $@)
+	@echo "  Q3ASM   $@"
+	@$(T)/q3asm -o $(basename $@) $(GAME_ASM) > $(B)/qvm/qagame.log
+$(B)/pk3/vm/cgame.qvm: $(CGAME_ASM) $(T)/q3asm
+	@mkdir -p $(dir $@)
+	@echo "  Q3ASM   $@"
+	@$(T)/q3asm -o $(basename $@) $(CGAME_ASM) > $(B)/qvm/cgame.log
+$(B)/pk3/vm/ui.qvm: $(UI_ASM) $(T)/q3asm
+	@mkdir -p $(dir $@)
+	@echo "  Q3ASM   $@"
+	@$(T)/q3asm -o $(basename $@) $(UI_ASM) > $(B)/qvm/ui.log
+
+QVMS = $(B)/pk3/vm/qagame.qvm $(B)/pk3/vm/cgame.qvm $(B)/pk3/vm/ui.qvm
+
+# stored zip, fixed timestamps: the same sources give the same pak (and checksum)
+$(B)/vm-gpl.pk3: $(QVMS)
+	@echo "  PK3     $@"
+	@rm -f $@
+	@cd $(B)/pk3 && touch -t 200508200000 vm vm/*.qvm vm/*.map && zip -q -X -0 -D ../vm-gpl.pk3 vm/*.qvm vm/*.map
+
+# ---------------------------------------------------------------------------
+
+all: $(B)/quake3 $(B)/vm-gpl.pk3
+
+tools: $(T)/q3lcc $(T)/q3asm
+
+install: all
+	@mkdir -p $(INSTALLDIR)/baseq3
+	@cp $(B)/quake3 $(INSTALLDIR)/quake3
+	@cp $(B)/vm-gpl.pk3 $(INSTALLDIR)/baseq3/vm-gpl.pk3
+
+clean:
+	rm -rf $(B)
+
+.PHONY: all tools install clean
+.DEFAULT_GOAL := all
+.SECONDARY:
+
+-include $(ALL_OBJS:.o=.d)

@@ -1,0 +1,16 @@
+# Game data: copyrighted id Software assets and your CD key. NEVER commit any of it.
+# Use `make data` to copy it from your own Quake III Arena install.
+/baseq3/
+/missionpack/
+*.pk3
+*.PK3
+q3key
+*.dm_*
+*.dm3
+
+# Build output
+build-*/
+/quake3
+*.log
+
+.DS_Store
