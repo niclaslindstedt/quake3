@@ -58,8 +58,8 @@ make data GAMEDIR="/path/to/Quake 3"
 This copies `baseq3/*.pk3` (as lowercase names) and `q3key`. On this machine the original install
 is `~/Games/Quake 3`: a Windows 1.32 install whose `baseq3` has pak0-pak6 (no pak7/pak8 from the
 1.32 point release; not needed, the QVMs are built from source). Its `q3key` holds no key, so the
-main menu opens with the vanilla CD key prompt: press Accept with the field empty (a local game
-needs no key). With `+set ui_cdkeychecked 1` the prompt is skipped.
+main menu would open with the vanilla CD key prompt; this port defaults `ui_cdkeychecked` to 1, so
+it is skipped (`+set ui_cdkeychecked 0` brings it back; press Accept with the field empty).
 
 Without the full game (e.g. in the cloud or CI) there is nothing to run: the freely
 redistributable Quake III Arena demo uses another game directory and an older protocol and is not
@@ -259,6 +259,12 @@ Engine edits (64-bit and toolchain; each marked `SDL port`):
 - `botlib/be_ai_chat.c:BotNextConsoleMessage` copies only the data members into the QVM's
   `bot_consolemessage_t` (the 64-bit struct with its two pointers overran it).
 - `game/q_math.c:Q_rsqrt`, `qcommon/cm_trace.c:SquareRootFloat`: the float bit hack uses `int` (was `long`).
+- `renderer/tr_backend.c:RE_StretchRaw` flushes the surface batched in `tess` before drawing the
+  cinematic. Vanilla bug that only shows on non-4:3 modes (which modern displays force): the black
+  side clear from `cl_scrn.c:SCR_DrawScreenField` was flushed at the swap, over the cinematic, so
+  the intro and the tier-win cinematics were black.
+- `q3_ui/ui_main.c`: `ui_cdkeychecked` defaults to 1 (was 0): no CD key prompt on the main menu
+  (`ui_menu.c:UI_MainMenu`).
 - `renderer/tr_image.c:LoadBMP` reads 32-bit header fields as `int` (was `long`).
 - Pointer-to-int casts made explicit (`(int)(size_t)` / `intptr_t`, same values): field offset macros
   (`qcommon/msg.c` NETF/PSF, `botlib/be_ai_goal.c`, `be_ai_weap.c`), `tr_bsp.c`, `tr_model.c`,
