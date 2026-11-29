@@ -269,8 +269,10 @@ Engine edits (64-bit and toolchain; each marked `SDL port`):
 - `renderer/qgl.h`: `USE_SDL` includes `<OpenGL/gl.h>` / `<GL/gl.h>` and uses `qgl_linked.h`.
 - `unix/unix_shared.c`: the C `Sys_SnapVector`/`fastftol` are used on all non-x86 builds (the Linux
   ones were in nasm).
-- Toolchain: lcc and q3asm are built unchanged (`-std=gnu89`, `_FORTIFY_SOURCE` off for cpp's own
-  `memmove`); the engine is built with `-fno-strict-aliasing -ffp-contract=off -fgnu89-inline`.
+- Toolchain: lcc and q3asm are built with `-std=gnu89` and `_FORTIFY_SOURCE` off (for cpp's own
+  `memmove`); `lcc/src/alloc.c` aligns its arenas for `long double` (16 bytes on x86_64; `q3rcc`
+  crashed on x86_64 Linux). The QVMs are the same either way. The engine is built with
+  `-fno-strict-aliasing -ffp-contract=off -fgnu89-inline -fno-common`.
 - Linux-only vanilla defaults stay as id set them (`tr_init.c`: `r_stencilbits 0`,
   `r_ext_texture_env_add 0`; `cl_keys.c` handles Alt+Enter).
 

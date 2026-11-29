@@ -9,6 +9,7 @@ union align {
 	char *p;
 	double d;
 	int (*f)(void);
+	long double ld;	/* SDL port: Value holds a long double, 16-byte aligned on x86_64 */
 };
 union header {
 	struct block b;
