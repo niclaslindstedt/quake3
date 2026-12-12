@@ -193,6 +193,7 @@ JSON fields:
 | `agent_bench <frames> <file.json>` | Measure the next N frames and write bench + state JSON (also prints a summary line). |
 | `agent_info [file.json]` | Write the state JSON (or print to stdout) and print a `setpos` line. |
 | `agent_pause [0\|1]` | Freeze the world: sets `cl_paused` (CVAR_ROM, so not settable from the console), which is what the single player menu does; `server/sv_main.c:SV_CheckPaused` stops game frames, `cl_cgame.c` stops the client clock. |
+| `agent_loadtimes 0\|1` | GE timing addition. With 1, the first frame drawn in a newly loaded map prints the map's load by stage, in ms: `load: <stage> <ms> ms <count>x` and `load: total`. Stages: `sv.start`, `sv.shutdown` (the client and renderer let go), `sv.fs`, `sv.world` (the collision map), `sv.game` (qagame and its entities), `sv.settle`, `sv.end`, `cl.gamestate`, `cl.downloads`, `cl.renderer`, `cl.sound`, `cl.ui`, `cl.flush`, `cl.load`, `cl.cgvm`, `cg.init`, `cg.cmap`, `cg.sounds`, `cg.world` (the renderer's map), `cg.media` (the rest of cgame's init: models, shaders, players), `frame.first`. Set it before the map loads: `./quake3 +safe +set vid_hidden 1 +set s_initsound 0 +set agent_loadtimes 1 +devmap q3dm17 +agent_when_ready agent_quit`. A demo's load starts at `cl.gamestate`. |
 | `agent_quit` | Exit immediately: no `q3config.cfg` write. |
 | `+set vid_hidden 1` | Create the window hidden; rendering and capture still work; hardware gamma is not applied. |
 
@@ -242,7 +243,8 @@ Agent tooling (debug aids, not original; none of it changes game or renderer beh
 - `sys_sdl.c` calls `Agent_Init` in `Sys_Init` and `Agent_Frame` after every `Com_Frame`.
 - `sdl_glimp.c`: `vid_hidden`; a hidden window with `r_fullscreen 1` keeps `glConfig.isFullscreen`
   set so it renders like the fullscreen game.
-- No id file was changed for the tooling.
+- No id file was changed for the tooling, except the GE timing addition below.
+- GE timing addition (map-load stages, `agent_loadtimes`): `Agent_LoadStage` in `sdl/agent.c`, its prototype in `qcommon/qcommon.h`, and one-line calls marked `// GE timing addition` in `server/sv_init.c` (`SV_SpawnServer`), `client/cl_parse.c` (`CL_ParseGamestate`), `client/cl_main.c` (`CL_DownloadsComplete`, `CL_StartHunkUsers`) and `client/cl_cgame.c` (`CL_InitCGame` and the cgame's map syscalls). They read the clock only; game behaviour is unchanged.
 
 Engine edits (64-bit and toolchain; each marked `SDL port`):
 - `qcommon/vm.c:VM_Call` copies its varargs into an array for the interpreter (it passed `&callnum`

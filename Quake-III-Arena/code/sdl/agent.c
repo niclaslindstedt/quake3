@@ -520,6 +520,74 @@ static void Agent_BenchFrame( void ) {
 	}
 }
 
+/*
+=============================================================================
+GE timing addition: a map's load by stage (agent_loadtimes)
+=============================================================================
+*/
+
+static cvar_t	*agent_loadtimes;
+
+#define MAX_LOADSTAGES	32
+static struct { char name[32]; double ms; int count; } loadstages[MAX_LOADSTAGES];
+static int		numloadstages;
+static qboolean	loading;
+static double	load_start, load_last;
+
+static void Agent_LoadAdd( const char *stage, double now ) {
+	int i;
+
+	for ( i = 0; i < numloadstages; i++ ) {
+		if ( !strcmp( loadstages[i].name, stage ) ) {
+			break;
+		}
+	}
+	if ( i == numloadstages ) {
+		if ( numloadstages == MAX_LOADSTAGES ) {
+			return;
+		}
+		Q_strncpyz( loadstages[i].name, stage, sizeof( loadstages[i].name ) );
+		loadstages[i].ms = 0;
+		loadstages[i].count = 0;
+		numloadstages++;
+	}
+	loadstages[i].ms += ( now - load_last ) * 1000.0;
+	loadstages[i].count++;
+	load_last = now;
+}
+
+// GE timing addition: called at the end of each load stage; reads the clock only
+void Agent_LoadStage( const char *stage ) {
+	double now;
+
+	if ( !agent_loadtimes || !agent_loadtimes->integer ) {
+		return;
+	}
+	now = Agent_Now();
+	// the server's start begins a load; the gamestate begins one when none runs (a demo)
+	if ( !strcmp( stage, "sv.start" ) || ( !loading && !strcmp( stage, "cl.gamestate" ) ) ) {
+		loading = qtrue;
+		numloadstages = 0;
+		load_start = load_last = now;
+	}
+	if ( !loading ) {
+		return;
+	}
+	Agent_LoadAdd( stage, now );
+}
+
+static void Agent_LoadFinish( void ) {
+	int		i;
+	double	now = Agent_Now();
+
+	Agent_LoadAdd( "frame.first", now );
+	for ( i = 0; i < numloadstages; i++ ) {
+		Com_Printf( "load: %s %.1f ms %ix\n", loadstages[i].name, loadstages[i].ms, loadstages[i].count );
+	}
+	Com_Printf( "load: total %.1f ms\n", ( now - load_start ) * 1000.0 );
+	loading = qfalse;
+}
+
 void Agent_Frame( void ) {
 	int i;
 
@@ -529,6 +597,9 @@ void Agent_Frame( void ) {
 		return;		// no frame was rendered this time around
 	}
 	last_frames = agentRef.frames;
+	if ( loading && frame_3d && Agent_InGame() ) {
+		Agent_LoadFinish();		// GE timing addition
+	}
 	frame_render_ms = t_begin > 0 ? ( agentRef.frameEndTime - t_begin ) * 1000.0 : 0;
 	frame_backend_ms = t_end > 0 ? ( agentRef.frameEndTime - t_end ) * 1000.0 : 0;
 
@@ -567,6 +638,7 @@ void Agent_Frame( void ) {
 
 void Agent_Init( void ) {
 	agent_settle = Cvar_Get( "agent_settle", "10", 0 );
+	agent_loadtimes = Cvar_Get( "agent_loadtimes", "0", 0 );	// GE timing addition
 	AgentRef_Init();
 
 	Cmd_AddCommand( "setpos", Agent_SetPos_f );
