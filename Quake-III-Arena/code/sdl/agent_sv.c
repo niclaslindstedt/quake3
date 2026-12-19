@@ -157,6 +157,117 @@ static void Agent_SV_WriteEntLine( FILE *f, const char *s, const char *end ) {
 	}
 }
 
+/*
+The fallback for a game module without agent_game_ents (a mod's own QVM, Team Arena's shipped
+one): only what the engine shares with any game (sharedEntity_t: entityState_t + entityShared_t,
+SV_LocateGameData; a client's playerState_t; the client slots; a brush model's "*N"). Fields that
+live only in the mod's gentity_t (classname of non-clients, other models, targetname, target,
+health of non-clients, takedamage, flags, waterlevel, nextthink, enemy, spawnflags) are null. "source" says
+"engine" (the full dump says "game").
+
+An entity is in use when its s.number is its own number: the game sets it when it takes the slot
+(g_utils.c:G_InitGentity) and clears the whole entity when it frees it (G_FreeEntity), so a free
+slot reads 0. Entity 0 is in use when client 0 is connected. Clients are classname "player", as
+every game on this engine names them (g_client.c:ClientSpawn); a prefix filter can only match them.
+*/
+#define AGENT_STAT_HEALTH	0	// game/bg_public.h statIndex_t, the same in Team Arena
+#define AGENT_PERS_SCORE	0	// game/bg_public.h persEnum_t
+#define AGENT_PERS_TEAM		3
+
+static void Agent_SV_WriteVec( FILE *f, const char *name, const vec3_t v ) {
+	fprintf( f, ", \"%s\": [", name );
+	Agent_SV_WriteFloat( f, v[0] );
+	fputs( ", ", f );
+	Agent_SV_WriteFloat( f, v[1] );
+	fputs( ", ", f );
+	Agent_SV_WriteFloat( f, v[2] );
+	fputc( ']', f );
+}
+
+// a brush model's "*N" (trap_SetBrushModel) is the game's own model key; every other model string
+// is the game's to map to an index (an item's index is even its item number), so it is null
+static void Agent_SV_WriteModel( FILE *f, const char *name, const sharedEntity_t *ent ) {
+	fprintf( f, ", \"%s\": ", name );
+	if ( ent->r.bmodel && ent->s.modelindex > 0 ) {
+		Agent_SV_WriteJSONString( f, va( "*%i", ent->s.modelindex ) );
+	} else {
+		fputs( "null", f );
+	}
+}
+
+static int Agent_SV_WriteSharedEnts( const char *path, const char *prefix ) {
+	FILE	*f;
+	int		i, n = 0, plen = strlen( prefix );
+
+	f = fopen( path, "w" );
+	if ( !f ) {
+		return -2;
+	}
+	Com_Printf( "agent_ents: the game module has no agent_game_ents (only the qagame QVM built from this source has it); writing the fields the engine shares with any game\n" );
+	fprintf( f, "{\"map\": " );
+	Agent_SV_WriteJSONString( f, sv_mapname->string );
+	fprintf( f, ", \"skill\": %d, \"gametype\": %d, \"time\": ", Cvar_VariableIntegerValue( "g_spSkill" ),
+			 Cvar_VariableIntegerValue( "g_gametype" ) );
+	Agent_SV_WriteFloat( f, Agent_SV_LevelTime() );
+	fprintf( f, ", \"level_time_ms\": null, \"source\": \"engine\", \"filter\": " );
+	Agent_SV_WriteJSONString( f, prefix );
+	fprintf( f, ", \"entities\": [" );
+	for ( i = 0; i < sv.num_entities; i++ ) {
+		sharedEntity_t	*ent = SV_GentityNum( i );
+		client_t		*cl = NULL;
+		playerState_t	*ps = NULL;
+		int				ground;
+
+		if ( i < sv_maxclients->integer && svs.clients[i].state >= CS_CONNECTED ) {
+			cl = &svs.clients[i];
+			if ( cl->state == CS_ACTIVE ) {
+				ps = SV_GameClientNum( i );
+			}
+		}
+		if ( ent->s.number != i || ( i == 0 && !cl ) ) {
+			continue;
+		}
+		if ( plen && ( !cl || Q_strncmp( "player", prefix, plen ) ) ) {
+			continue;	// only a client's classname is known here
+		}
+		fprintf( f, "%s\n {\"num\": %d, \"classname\": ", n ? "," : "", i );
+		if ( cl ) {
+			Agent_SV_WriteJSONString( f, "player" );
+		} else {
+			fputs( "null", f );
+		}
+		fputs( ", \"targetname\": null, \"target\": null", f );
+		Agent_SV_WriteModel( f, "model", ent );
+		fputs( ", \"model2\": null", f );
+		fputs( ", \"netname\": ", f );
+		Agent_SV_WriteJSONString( f, cl ? cl->name : "" );
+		Agent_SV_WriteVec( f, "origin", ent->r.currentOrigin );
+		Agent_SV_WriteVec( f, "angles", ps ? ps->viewangles : ent->r.currentAngles );
+		Agent_SV_WriteVec( f, "mins", ent->r.mins );
+		Agent_SV_WriteVec( f, "maxs", ent->r.maxs );
+		Agent_SV_WriteVec( f, "velocity", ps ? ps->velocity : ent->s.pos.trDelta );
+		if ( ps ) {
+			fprintf( f, ", \"health\": %d", ps->stats[AGENT_STAT_HEALTH] );
+		} else {
+			fputs( ", \"health\": null", f );
+		}
+		ground = ps ? ps->groundEntityNum : ent->s.groundEntityNum;
+		fprintf( f, ", \"takedamage\": null, \"eType\": %d, \"trType\": %d, \"contents\": %d, \"flags\": null"
+				 ", \"onground\": %s, \"groundentity\": %d, \"waterlevel\": null, \"frame\": %d"
+				 ", \"nextthink\": null, \"enemy\": null, \"spawnflags\": null",
+				 ent->s.eType, ent->s.pos.trType, ent->r.contents, ground != ENTITYNUM_NONE ? "true" : "false",
+				 ground != ENTITYNUM_NONE ? ground : -1, ent->s.frame );
+		fprintf( f, ", \"bot\": %s, \"pm_type\": %d, \"weapon\": %d, \"team\": %d, \"score\": %d}",
+				 cl && cl->netchan.remoteAddress.type == NA_BOT ? "true" : "false", ps ? ps->pm_type : -1,
+				 ps ? ps->weapon : ent->s.weapon, ps ? ps->persistant[AGENT_PERS_TEAM] : -1,
+				 ps ? ps->persistant[AGENT_PERS_SCORE] : 0 );
+		n++;
+	}
+	fprintf( f, "\n]}\n" );
+	fclose( f );
+	return n;
+}
+
 // returns the number of entities written, -1 when no game runs, -2 when the file can't be written
 int Agent_SV_WriteEnts( const char *path, const char *prefix ) {
 	static char	rd[16384];
@@ -178,8 +289,8 @@ int Agent_SV_WriteEnts( const char *path, const char *prefix ) {
 
 	line = strstr( ents_text, "agent_game_ents " );
 	if ( !line || sscanf( line, "agent_game_ents %d %d", &level_time, &start_time ) != 2 ) {
-		Com_Printf( "agent_ents: the game did not answer: only the qagame QVM built from this source (baseq3/vm-gpl.pk3, make) has agent_game_ents; a mod (fs_game) runs its own\n" );
-		return -1;
+		// a mod's own QVM (fs_game) has no agent_game_ents: dump what the engine shares with it
+		return Agent_SV_WriteSharedEnts( path, prefix );
 	}
 	f = fopen( path, "w" );
 	if ( !f ) {
@@ -187,7 +298,7 @@ int Agent_SV_WriteEnts( const char *path, const char *prefix ) {
 	}
 	fprintf( f, "{\"map\": " );
 	Agent_SV_WriteJSONString( f, sv_mapname->string );
-	fprintf( f, ", \"skill\": %d, \"gametype\": %d, \"time\": %.17g, \"level_time_ms\": %d, \"filter\": ",
+	fprintf( f, ", \"skill\": %d, \"gametype\": %d, \"time\": %.17g, \"level_time_ms\": %d, \"source\": \"game\", \"filter\": ",
 			 Cvar_VariableIntegerValue( "g_spSkill" ), Cvar_VariableIntegerValue( "g_gametype" ),
 			 ( level_time - start_time ) / 1000.0, level_time );
 	Agent_SV_WriteJSONString( f, prefix );

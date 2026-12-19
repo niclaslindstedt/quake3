@@ -29,6 +29,8 @@ quake3/
     q3key            your CD key file, if your install has one (private)
     q3config.cfg     written by the game (your settings)
     agent/           scratch cfgs and home dir of tools/agentshot.py
+  missionpack/       Team Arena's data (pak0-pak3.pk3 from make data), local only like baseq3/
+    vm-gpl.pk3       built: Team Arena's qagame QVM compiled from this source (see Game modules)
   Quake-III-Arena/   source of https://github.com/id-Software/Quake-III-Arena (commit dbe4ddb) + SDL2 port
     Makefile.sdl     build file for this port (detects Darwin/Linux); output in Quake-III-Arena/build-darwin/
                      or build-linux/ (engine objects, lcc/q3asm tools, QVM assembly, vm-gpl.pk3)
@@ -75,7 +77,7 @@ sudo apt install build-essential libsdl2-dev zlib1g-dev libgl-dev zip
 ```
 
 ```
-make                                   # build ./quake3 and baseq3/vm-gpl.pk3
+make                                   # build ./quake3, baseq3/vm-gpl.pk3 and missionpack/vm-gpl.pk3
 make CC=gcc CXX=g++                    # pick the compiler (Linux: gcc or clang)
 make run                               # build if needed, then play (fails if baseq3/pak0.pk3 is missing)
 make run ARGS="+set r_fullscreen 0 +map q3dm17"
@@ -110,6 +112,12 @@ id's `game.q3asm`/`cgame.q3asm`/`q3_ui.q3asm` lists say (cgame with `-DCGAME`), 
 `baseq3/vm-gpl.pk3`. That name sorts after `pak0-pak8.pk3`, so these QVMs override the ones in
 id's paks: what runs is the code in this repository. Edit game code, run `make`, and the next start
 uses it. The `.map` files give `vmprofile`/`vminfo` symbol names.
+
+Team Arena: `make` also compiles `code/game` as id's `game_ta.q3asm`/`game_ta.sh` say
+(`-DMISSIONPACK`, `code/ui` headers) into `missionpack/vm-gpl.pk3`, which sorts after Team Arena's
+`pak0-pak3.pk3` the same way, so `+set fs_game missionpack` runs this source's qagame (with
+`agent_ents`). Only qagame: Team Arena's cgame and ui still come from its paks. `make data` copies
+`<GAMEDIR>/missionpack/*.pk3` when the install has them.
 
 ## Agent tooling
 
@@ -153,7 +161,8 @@ success. A run takes about 3-4 s.
 - Other options: `--width/--height` (default 640x480, any size via `r_mode -1`), `--fov` (`cg_fov`),
   `--nohud` (`cg_draw2D 0`), `--gametype` (`g_gametype`), `--maxfps` (`com_maxfps`), `--windowed`,
   `--timeout`, `--game` (`fs_game`: Team Arena's `missionpack` or a mod; it runs that folder's own
-  QVMs, which have no `agent_ents`).
+  QVMs: Team Arena's qagame is built from this source, see Game modules; a mod's own qagame gets
+  the engine's `agent_ents`, below).
 - Headless Linux (no `DISPLAY`/`WAYLAND_DISPLAY`, e.g. a cloud container with no GPU): the tool runs
   the engine under `xvfb-run` by itself, and Mesa's llvmpipe renders on the CPU (packages
   `xvfb xauth libgl1-mesa-dri`). The JSON's `state.gl_renderer` says `llvmpipe`.
@@ -219,7 +228,7 @@ JSON fields:
 | `agent_pause [0\|1]` | Freeze the world: sets `cl_paused` (CVAR_ROM, so not settable from the console), which is what the single player menu does; `server/sv_main.c:SV_CheckPaused` stops game frames, `cl_cgame.c` stops the client clock. |
 | `agent_loadtimes 0\|1` | GE timing addition. With 1, the first frame drawn in a newly loaded map prints the map's load by stage, in ms: `load: <stage> <ms> ms <count>x` and `load: total`. Stages: `sv.start`, `sv.shutdown` (the client and renderer let go), `sv.fs`, `sv.world` (the collision map), `sv.game` (qagame and its entities), `sv.settle`, `sv.end`, `cl.gamestate`, `cl.downloads`, `cl.renderer`, `cl.sound`, `cl.ui`, `cl.flush`, `cl.load`, `cl.cgvm`, `cg.init`, `cg.cmap`, `cg.sounds`, `cg.world` (the renderer's map), `cg.media` (the rest of cgame's init: models, shaders, players), `frame.first`. Set it before the map loads: `./quake3 +safe +set vid_hidden 1 +set s_initsound 0 +set agent_loadtimes 1 +devmap q3dm17 +agent_when_ready agent_quit`. A demo's load starts at `cl.gamestate`. |
 | `agent_key <key>` | Press and release a key (key names as for `bind`: `ESCAPE`, `MOUSE1`, `SPACE`, ...), through the event queue as if typed. |
-| `agent_ents <file.json> [prefix]` | Write every in-use game entity (only those whose classname starts with `prefix`, if given) as JSON and print `agent_ents: N entities -> file`. Needs a local game running the QVMs built from this source. Read-only. Shape below. |
+| `agent_ents <file.json> [prefix]` | Write every in-use game entity (only those whose classname starts with `prefix`, if given) as JSON and print `agent_ents: N entities -> file`. Needs a local game. Read-only. Shape below. With a game module that lacks the agent code (a mod's own qagame), the engine writes the fields it shares with any game instead (`"source": "engine"`, below). |
 | `agent_at <seconds> <cmds>` | Run `<cmds>` once the game time (seconds since the map started: `level.time - level.startTime`) reaches `<seconds>`; checked after every engine frame; fires at once if already past. Up to 32 pending, run in the order queued; waits while no local game runs, so it can be queued before the map (`+exec` a cfg of `agent_at` lines). The clock starts when `SV_SpawnServer` initializes the game; a `map_restart` is not followed. |
 | `-agentstep <ms>` (command-line option) | Every main-loop pass advances `Sys_Milliseconds` by exactly `<ms>` (a fake clock, no wall time), so frame times and the clock-taken random seed (`sv_game.c:SV_InitGameVM`'s `Com_Milliseconds()`) repeat. `com_maxfps` must allow `<ms>` frames (`1000 / com_maxfps <= ms`) or `Com_Frame` waits forever. Keep sound off (`s_initsound 0`). |
 | `agent_quit` | Exit immediately: no `q3config.cfg` write. |
@@ -235,6 +244,21 @@ JSON fields:
 "enemy" (entity number or -1), "spawnflags", "bot" (bool), "pm_type" (clients, else -1), "weapon",
 "team" (clients, else -1), "score" (clients, else 0)}]}`. Floats are written with 9 significant digits
 (round-trip exact), NaN/inf as `null`. Players and bots are entities 0-63 (classname `player`).
+`"source"` is `"game"` when the qagame QVM wrote the entities (the QVMs built from this source:
+`baseq3/vm-gpl.pk3`, `missionpack/vm-gpl.pk3`).
+
+**Any mod (`"source": "engine"`).** A mod's own qagame has no `agent_game_ents`, so the engine
+writes what it shares with every game module (`sharedEntity_t`: `entityState_t` + `entityShared_t`,
+a client's `playerState_t`, the client slots), with the same keys: num,
+model (a brush model's `*N`), netname, origin, angles, mins, maxs, velocity, eType, trType, contents,
+onground, groundentity, frame, bot, pm_type, weapon, team, score, and health for clients. Fields
+that only the mod holds are `null`: classname (except clients: `player`), other models and model2,
+targetname, target,
+health of other entities, takedamage, flags, waterlevel, nextthink, enemy, spawnflags; and
+`level_time_ms` (`time` comes from the engine's clock, the same as `agent_at`). A prefix filter can
+only match `player`. An entity counts as in use when its `s.number` is its own number (the game
+clears a freed one). On Team Arena's mpteam1 (CTF, two bots) every non-null field matched the full
+dump for all 308 entities.
 
 Vanilla commands that are useful here: `god`, `notarget`, `noclip`, `give <item>|all|weapons|ammo|health|armor`,
 `weapon <n>`, `devmap`/`map`, `addbot`, `kick`, `viewpos`, `cg_fov`, `cg_draw2D 0`, `cg_drawGun 0`,
@@ -260,6 +284,7 @@ them in step when one changes. Where a game differs, the cell says how.
 | `--game` (a mission pack or mod beside the base folder) | `-game` | `game` | `fs_game` | `fs_game` |
 | `--ents`, `--ents-filter`, `--shot-at` (game time, s) | `sv.time` (map loads at 1.2) | level time (first frame 0.2) | since map start | since map start |
 | `--fixed` (runs repeat byte for byte) | `-agentstep` + 1/72 s | `fixedtime` MS | `-agentstep` MS | `-agentstep` MS |
+| `agent_ents` under a mod's own game code (`"source"`: `"game"` = every field, `"engine"` = only what the engine shares with any game, the rest `null`) | every field in every mod (`entvars_t` is the same in every progs.dat) | mission packs: every field (their library has the agent code); other mods: `"engine"` | Team Arena: every field (its qagame is built from this source); other mods: `"engine"` | other mods: `"engine"` |
 | `state` = the screenshot's frame, `bench_state` = end of the bench | yes | yes | yes | yes |
 | Headless Linux with no display | software and GL run (SDL offscreen) | soft runs offscreen; GL starts `xvfb-run` itself | starts `xvfb-run` itself | starts `xvfb-run` itself |
 | Commands `setpos getpos agent_when_ready agent_sleep agent_capture <png> [state.json] agent_bench agent_info agent_quit agent_ents agent_at agent_key agent_loadtimes` | yes | yes | yes | yes |
@@ -306,7 +331,9 @@ Agent tooling (debug aids, not original; none of it changes game or renderer beh
   (`agent_sv.c`) runs the server console command `agent_game_ents` with the console redirected
   (`Com_BeginRedirect`) and writes the JSON itself; the QVM prints floats as their bits (its
   `sprintf` has no `%g`). `game/g_svcmds.c:ConsoleCommand` dispatches that command (marked
-  `SDL port`). Read-only.
+  `SDL port`). Read-only. The same file goes into Team Arena's qagame (`missionpack/vm-gpl.pk3`).
+  When the game doesn't answer (a mod's own QVM), `agent_sv.c:Agent_SV_WriteSharedEnts` writes
+  the engine-side fields instead.
 - `-agentstep` (opt-in): `sys_sdl.c` advances a fake clock once per main-loop pass and takes the
   option out of the command line, and `unix/unix_shared.c:Sys_Milliseconds` returns the fake clock
   while the option is on (marked `SDL port`). Without the option the clock is unchanged.

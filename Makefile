@@ -1,6 +1,7 @@
 # Quake III Arena (id Software GPL release) -- SDL2 build for macOS and Linux, kept as a vanilla reference.
-#   make              build ./quake3 and baseq3/vm-gpl.pk3 (the game QVMs compiled from the GPL source)
-#   make data         copy game data from your own Quake III Arena install (GAMEDIR) into baseq3/
+#   make              build ./quake3, baseq3/vm-gpl.pk3 (the game QVMs compiled from the GPL source)
+#                     and missionpack/vm-gpl.pk3 (Team Arena's qagame from the same source)
+#   make data         copy game data from your own Quake III Arena install (GAMEDIR) into baseq3/ (and missionpack/)
 #   make run          build (if needed) and start the game
 #   make clean        remove build output
 # Pass engine arguments with ARGS, e.g.  make run ARGS="+set r_fullscreen 0 +map q3dm17"
@@ -20,6 +21,8 @@ data:
 		[ -f "$$p" ] || continue; found=1; \
 		n=$$(basename "$$p" | tr 'A-Z' 'a-z'); echo "copy $$p -> baseq3/$$n"; cp -p "$$p" "baseq3/$$n"; done; \
 	[ $$found = 1 ] || { echo "no paks in $(GAMEDIR)/baseq3 (set GAMEDIR=...)"; exit 1; }
+	@for p in "$(GAMEDIR)"/missionpack/*.[pP][kK]3; do [ -f "$$p" ] || continue; mkdir -p missionpack; \
+		n=$$(basename "$$p" | tr 'A-Z' 'a-z'); echo "copy $$p -> missionpack/$$n"; cp -p "$$p" "missionpack/$$n"; done
 	@for k in "$(GAMEDIR)/q3key" "$(GAMEDIR)/baseq3/q3key"; do \
 		if [ -f "$$k" ]; then cp -p "$$k" baseq3/q3key; echo "copy $$k -> baseq3/q3key"; break; fi; done
 
