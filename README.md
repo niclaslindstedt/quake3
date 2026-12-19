@@ -34,7 +34,8 @@ field empty (local games and bots need no key).
 
 ## Build and run
 
-    make             # build ./quake3 and baseq3/vm-gpl.pk3 (the game QVMs built from source)
+    make             # build ./quake3, baseq3/vm-gpl.pk3 (the game QVMs built from source)
+                     # and missionpack/vm-gpl.pk3 (Team Arena's qagame from the same source)
     make run         # build if needed, then play (ARGS="+set r_fullscreen 0 +map q3dm17")
     ./run.sh         # same as make run
 

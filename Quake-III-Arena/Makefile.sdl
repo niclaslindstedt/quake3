@@ -208,11 +208,17 @@ UI_SRC    = q3_ui/ui_main ui/ui_syscalls.asm q3_ui/ui_gameinfo q3_ui/ui_atoms q3
             q3_ui/ui_teamorders q3_ui/ui_cdkey q3_ui/ui_mods game/bg_misc game/bg_lib \
             game/q_math game/q_shared
 
+# Team Arena's qagame (code/game/game_ta.q3asm, game_ta.sh: -DMISSIONPACK, ai_vcmd last), with the
+# agent code like baseq3's; packed into missionpack/vm-gpl.pk3, which sorts after the pack's paks.
+# Only qagame: Team Arena's own cgame and ui (from its paks) keep running.
+TA_GAME_SRC = $(filter-out game/ai_vcmd sdl/agent_game,$(GAME_SRC)) game/ai_vcmd sdl/agent_game
+
 # objects: <module>/<dir>/<file>.asm; *.asm sources are copied as they are
 qvm_asm = $(foreach f,$(2),$(B)/qvm/$(1)/$(f)$(if $(filter %.asm,$(f)),,.asm))
 GAME_ASM  = $(call qvm_asm,qagame,$(GAME_SRC))
 CGAME_ASM = $(call qvm_asm,cgame,$(CGAME_SRC))
 UI_ASM    = $(call qvm_asm,ui,$(UI_SRC))
+TA_GAME_ASM = $(call qvm_asm,qagame_ta,$(TA_GAME_SRC))
 
 VM_INC = -I$(CODE)/cgame -I$(CODE)/game -I$(CODE)/q3_ui
 
@@ -224,6 +230,10 @@ $(B)/qvm/cgame/%.asm: $(CODE)/%.c $(T)/q3lcc
 	@mkdir -p $(dir $@)
 	@echo "  Q3LCC   $<"
 	@$(Q3LCC) -DCGAME $(VM_INC) -o $@ $<
+$(B)/qvm/qagame_ta/%.asm: $(CODE)/%.c $(T)/q3lcc
+	@mkdir -p $(dir $@)
+	@echo "  Q3LCC   $< (Team Arena)"
+	@$(Q3LCC) -DMISSIONPACK -I$(CODE)/cgame -I$(CODE)/game -I$(CODE)/ui -o $@ $<
 $(B)/qvm/ui/%.asm: $(CODE)/%.c $(T)/q3lcc
 	@mkdir -p $(dir $@)
 	@echo "  Q3LCC   $<"
@@ -232,6 +242,9 @@ $(B)/qvm/%.asm: $(CODE)/%.asm
 	@mkdir -p $(dir $@)
 	@cp $< $@
 $(B)/qvm/qagame/game/g_syscalls.asm: $(CODE)/game/g_syscalls.asm
+	@mkdir -p $(dir $@)
+	@cp $< $@
+$(B)/qvm/qagame_ta/game/g_syscalls.asm: $(CODE)/game/g_syscalls.asm
 	@mkdir -p $(dir $@)
 	@cp $< $@
 $(B)/qvm/cgame/cgame/cg_syscalls.asm: $(CODE)/cgame/cg_syscalls.asm
@@ -254,6 +267,11 @@ $(B)/pk3/vm/ui.qvm: $(UI_ASM) $(T)/q3asm
 	@echo "  Q3ASM   $@"
 	@$(T)/q3asm -o $(basename $@) $(UI_ASM) > $(B)/qvm/ui.log
 
+$(B)/pk3-ta/vm/qagame.qvm: $(TA_GAME_ASM) $(T)/q3asm
+	@mkdir -p $(dir $@)
+	@echo "  Q3ASM   $@"
+	@$(T)/q3asm -o $(basename $@) $(TA_GAME_ASM) > $(B)/qvm/qagame_ta.log
+
 QVMS = $(B)/pk3/vm/qagame.qvm $(B)/pk3/vm/cgame.qvm $(B)/pk3/vm/ui.qvm
 
 # stored zip, fixed timestamps: the same sources give the same pak (and checksum)
@@ -262,9 +280,13 @@ $(B)/vm-gpl.pk3: $(QVMS)
 	@rm -f $@
 	@cd $(B)/pk3 && touch -t 200508200000 vm vm/*.qvm vm/*.map && zip -q -X -0 -D ../vm-gpl.pk3 vm/*.qvm vm/*.map
 
+$(B)/vm-gpl-missionpack.pk3: $(B)/pk3-ta/vm/qagame.qvm
+	@echo "  PK3     $@"
+	@cd $(B)/pk3-ta && touch -t 200508200000 vm vm/*.qvm vm/*.map && zip -q -X -0 -D -FS ../vm-gpl-missionpack.pk3 vm/*.qvm vm/*.map
+
 # ---------------------------------------------------------------------------
 
-all: $(B)/quake3 $(B)/vm-gpl.pk3
+all: $(B)/quake3 $(B)/vm-gpl.pk3 $(B)/vm-gpl-missionpack.pk3
 
 tools: $(T)/q3lcc $(T)/q3asm
 
@@ -272,6 +294,8 @@ install: all
 	@mkdir -p $(INSTALLDIR)/baseq3
 	@cp $(B)/quake3 $(INSTALLDIR)/quake3
 	@cp $(B)/vm-gpl.pk3 $(INSTALLDIR)/baseq3/vm-gpl.pk3
+	@mkdir -p $(INSTALLDIR)/missionpack
+	@cp $(B)/vm-gpl-missionpack.pk3 $(INSTALLDIR)/missionpack/vm-gpl.pk3
 
 clean:
 	rm -rf $(B)
