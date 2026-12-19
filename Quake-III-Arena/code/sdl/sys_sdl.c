@@ -1292,6 +1292,21 @@ static void Sys_ChdirToExecutable( const char *argv0 )
   }
 }
 
+/*
+=================
+SDL port: agent tooling (not id code)
+
+-agentstep <ms> (opt-in, for repeatable agent runs): Sys_Milliseconds (unix/unix_shared.c)
+returns a fake clock that the main loop advances by <ms> before every Com_Frame, so every
+frame advances the game by exactly that time and the random seed the game takes from the
+clock (sv_game.c:SV_InitGameVM) repeats. com_maxfps must allow <ms> frames
+(1000 / com_maxfps <= ms), or Com_Frame waits forever. Without the option the clock is the
+real one. The option is taken out of the command line the engine parses.
+=================
+*/
+int sys_agentStep;
+int sys_agentClock = 1;
+
 int main ( int argc, char* argv[] )
 {
   // int 	oldtime, newtime; // bk001204 - unused
@@ -1315,6 +1330,18 @@ int main ( int argc, char* argv[] )
   if ( getcwd( cwd, sizeof( cwd ) ) ) {
     Sys_SetDefaultInstallPath( cwd );
     Sys_SetDefaultHomePath( cwd );
+  }
+
+  // SDL port: agent tooling, fixed clock steps (see sys_agentStep above)
+  for (i = 1; i < argc - 1; i++)
+  {
+    if ( !strcmp( argv[i], "-agentstep" ) )
+    {
+      sys_agentStep = atoi( argv[i + 1] );
+      memmove( &argv[i], &argv[i + 2], ( argc - i - 2 ) * sizeof( argv[0] ) );
+      argc -= 2;
+      break;
+    }
   }
 
   // merge the command line, this is kinda silly
@@ -1357,6 +1384,8 @@ int main ( int argc, char* argv[] )
 #ifdef __linux__
     Sys_ConfigureFPU();
 #endif
+    if ( sys_agentStep > 0 )
+      sys_agentClock += sys_agentStep;  // SDL port: agent tooling (-agentstep)
     Com_Frame ();
     Agent_Frame (); // SDL port: delayed agent commands, benchmarks
   }

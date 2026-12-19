@@ -47,7 +47,10 @@ Cmd/Alt+Enter toggles fullscreen, Cmd+Q quits on macOS, the key left of "1" open
     tools/agentshot.py --map q3dm17 --pos 488 -968 352 --angles 10 45 0 --weapon railgun --out /tmp/shot
 
 This loads the map, places the player, writes `/tmp/shot.png` and `/tmp/shot.json` (fps, render
-timings, the renderer's `r_speeds` counters, player state). See `AGENTS.md`.
+timings, the renderer's `r_speeds` counters, player state). `--ents`/`--shot-at` dump the game's
+entities and take the picture at set game times, `--fixed` makes a run repeat exactly, and on a
+headless Linux machine the tool runs the engine under `xvfb-run` (Mesa llvmpipe) by itself.
+See `AGENTS.md`.
 
 ## License
 

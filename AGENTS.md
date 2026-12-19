@@ -126,6 +126,9 @@ tools/agentshot.py --map q3dm17 --pos 488 -968 352 --angles 10 45 0 --weapon rai
 tools/agentshot.py --map q3dm1 --width 1280 --height 720 --nohud --cmd "cg_drawGun 0" --out /tmp/q3/x
 tools/agentshot.py --map q3dm6 --bots 3 --settle 600 --out /tmp/q3/fight
 tools/agentshot.py --demo four --out /tmp/q3/four       # timedemo fps + a capture during the demo
+tools/agentshot.py --map q3dm6 --bots 2 --fixed --ents 0,5 --ents-filter player --shot-at 5 --out /tmp/q3/e
+    # /tmp/q3/e.ents.0.json and /tmp/q3/e.ents.5.json (seconds since the map started); repeats exactly
+tools/agentshot.py --game missionpack --map mpteam1 --out /tmp/q3/ta   # Team Arena (or a mod) beside baseq3
 ```
 
 The script runs a hidden window (`--show` to see it) with sound off (`--sound` turns it on), with
@@ -149,7 +152,26 @@ success. A run takes about 3-4 s.
   the weapon numbers `1`–`9`, `mg sg gl rl lg rg pg`, or the item name (`"Rocket Launcher"`).
 - Other options: `--width/--height` (default 640x480, any size via `r_mode -1`), `--fov` (`cg_fov`),
   `--nohud` (`cg_draw2D 0`), `--gametype` (`g_gametype`), `--maxfps` (`com_maxfps`), `--windowed`,
-  `--timeout`.
+  `--timeout`, `--game` (`fs_game`: Team Arena's `missionpack` or a mod; it runs that folder's own
+  QVMs, which have no `agent_ents`).
+- Headless Linux (no `DISPLAY`/`WAYLAND_DISPLAY`, e.g. a cloud container with no GPU): the tool runs
+  the engine under `xvfb-run` by itself, and Mesa's llvmpipe renders on the CPU (packages
+  `xvfb xauth libgl1-mesa-dri`). The JSON's `state.gl_renderer` says `llvmpipe`.
+- Observing outcomes (numbers, not pictures):
+  - `--ents T[,T...]`: at each game time T (seconds since the map started:
+    `level.time - level.startTime`; the first sample of a map reads about 0.4, after the server's
+    settle frames) write `<out>.ents.<T>.json` (the `agent_ents` format below; T printed with `%g`).
+    `--ents-filter PREFIX` keeps only classnames starting with PREFIX (`player` for the players
+    and bots, `item_`, `weapon_`, `func_`). The run quits once the last dump is written; the result
+    JSON lists them under `ents`. Not with `--pause` (a paused world's clock stops).
+  - `--shot-at T`: take the screenshot at game time T with the world running (instead of after the
+    bench). Not with `--pause`.
+  - `--fixed [MS]`: every engine frame advances the clock by exactly MS milliseconds (default 10;
+    `-agentstep MS` below, `com_maxfps` 1000/MS), so a run repeats: same inputs, same dumps, same
+    picture, bots included (checked on q3dm6 with two bots, two runs). Without it the frame times
+    and the game's random seed follow the wall clock and runs differ. The game then runs faster
+    than real time, so the bench numbers mean nothing. The result JSON gets `agentstep_ms`.
+  - The server runs at `sv_fps` 20: game time moves in 50 ms steps.
 - Captures look like the fullscreen game: the hidden window is created with `r_fullscreen 1`, so the
   renderer uses overbright lighting and the capture is gamma corrected the way
   `tr_init.c:RB_TakeScreenshot` does it. `--windowed` (and `--show`) renders like a window: darker.
@@ -176,9 +198,11 @@ JSON fields:
   `tr_cmds.c:R_PerformanceCounters`): `shaders`, `surfaces`, `leafs`, `vertexes`, `triangles`,
   `triangles_total` (all passes), `texture_mb`, the patch/md3 cull counts, dlight and flare counts,
   and the scene contents cgame added (`refentities`, `dlights`, `polys`, `polyverts`), `view_cluster`.
-- `state`: map, message (level name), gametype, origin, eye, angles, `setpos`, velocity, weapon,
+- `state`: the player **in the captured frame** (`agent_capture`'s state file): map, message (level
+  name), gametype, origin, eye, angles, `setpos`, velocity, weapon,
   health, armor, ammo (current and per weapon), weapons_owned (bit mask), score, time, paused,
   view leaf/cluster/area/contents, resolution, refdef rect, fov, cg_fov, hud, GL renderer/version.
+- `bench_state`: the same fields at the end of the bench (before the screenshot).
 - Demo mode writes `{"timedemo": {demo, frames, seconds, fps}, "screenshot", "log"}`.
 
 ### Console commands (code/sdl/agent.c; not in vanilla Quake III)
@@ -189,13 +213,28 @@ JSON fields:
 | `getpos` | Print the current position as a `setpos ...` line. |
 | `agent_when_ready <cmds>` | Run `<cmds>` once in the game (first snapshot, 3D view drawn, no menu or console) and `agent_settle` (default 10) more frames have passed. |
 | `agent_sleep <frames> <cmds>` | Run `<cmds>` after N rendered frames. Quote multiple commands: `agent_sleep 10 "give railgun; weapon 7"`. |
-| `agent_capture <file.png>` | Write the next finished frame as a PNG at native resolution (`.bmp` also works). |
+| `agent_capture <file.png> [state.json]` | Write the next finished frame as a PNG at native resolution (`.bmp` also works); with a second path, also write the state JSON (`{"state": {...}}`) of that same frame. |
 | `agent_bench <frames> <file.json>` | Measure the next N frames and write bench + state JSON (also prints a summary line). |
 | `agent_info [file.json]` | Write the state JSON (or print to stdout) and print a `setpos` line. |
 | `agent_pause [0\|1]` | Freeze the world: sets `cl_paused` (CVAR_ROM, so not settable from the console), which is what the single player menu does; `server/sv_main.c:SV_CheckPaused` stops game frames, `cl_cgame.c` stops the client clock. |
 | `agent_loadtimes 0\|1` | GE timing addition. With 1, the first frame drawn in a newly loaded map prints the map's load by stage, in ms: `load: <stage> <ms> ms <count>x` and `load: total`. Stages: `sv.start`, `sv.shutdown` (the client and renderer let go), `sv.fs`, `sv.world` (the collision map), `sv.game` (qagame and its entities), `sv.settle`, `sv.end`, `cl.gamestate`, `cl.downloads`, `cl.renderer`, `cl.sound`, `cl.ui`, `cl.flush`, `cl.load`, `cl.cgvm`, `cg.init`, `cg.cmap`, `cg.sounds`, `cg.world` (the renderer's map), `cg.media` (the rest of cgame's init: models, shaders, players), `frame.first`. Set it before the map loads: `./quake3 +safe +set vid_hidden 1 +set s_initsound 0 +set agent_loadtimes 1 +devmap q3dm17 +agent_when_ready agent_quit`. A demo's load starts at `cl.gamestate`. |
+| `agent_key <key>` | Press and release a key (key names as for `bind`: `ESCAPE`, `MOUSE1`, `SPACE`, ...), through the event queue as if typed. |
+| `agent_ents <file.json> [prefix]` | Write every in-use game entity (only those whose classname starts with `prefix`, if given) as JSON and print `agent_ents: N entities -> file`. Needs a local game running the QVMs built from this source. Read-only. Shape below. |
+| `agent_at <seconds> <cmds>` | Run `<cmds>` once the game time (seconds since the map started: `level.time - level.startTime`) reaches `<seconds>`; checked after every engine frame; fires at once if already past. Up to 32 pending, run in the order queued; waits while no local game runs, so it can be queued before the map (`+exec` a cfg of `agent_at` lines). The clock starts when `SV_SpawnServer` initializes the game; a `map_restart` is not followed. |
+| `-agentstep <ms>` (command-line option) | Every main-loop pass advances `Sys_Milliseconds` by exactly `<ms>` (a fake clock, no wall time), so frame times and the clock-taken random seed (`sv_game.c:SV_InitGameVM`'s `Com_Milliseconds()`) repeat. `com_maxfps` must allow `<ms>` frames (`1000 / com_maxfps <= ms`) or `Com_Frame` waits forever. Keep sound off (`s_initsound 0`). |
 | `agent_quit` | Exit immediately: no `q3config.cfg` write. |
 | `+set vid_hidden 1` | Create the window hidden; rendering and capture still work; hardware gamma is not applied. |
+
+`agent_ents` JSON: `{"map", "skill" (g_spSkill), "gametype", "time" (seconds since the map started),
+"level_time_ms" (the game's `level.time`), "filter", "entities": [{"num" (entity number), "classname",
+"targetname", "target", "model", "model2", "netname" (strings, `""` when unset; netname for clients),
+"origin" (`r.currentOrigin`), "angles" (a client's view angles, else `r.currentAngles`), "mins", "maxs",
+"velocity" (a client's `ps.velocity`, else `s.pos.trDelta`), "health", "takedamage", "eType", "trType",
+"contents", "flags", "onground" (bool), "groundentity" (entity number or -1; the world is 1022,
+`ENTITYNUM_WORLD`), "waterlevel", "frame", "nextthink" (seconds since the map started, 0 when none),
+"enemy" (entity number or -1), "spawnflags", "bot" (bool), "pm_type" (clients, else -1), "weapon",
+"team" (clients, else -1), "score" (clients, else 0)}]}`. Floats are written with 9 significant digits
+(round-trip exact), NaN/inf as `null`. Players and bots are entities 0-63 (classname `player`).
 
 Vanilla commands that are useful here: `god`, `notarget`, `noclip`, `give <item>|all|weapons|ammo|health|armor`,
 `weapon <n>`, `devmap`/`map`, `addbot`, `kick`, `viewpos`, `cg_fov`, `cg_draw2D 0`, `cg_drawGun 0`,
@@ -208,6 +247,25 @@ Write the cfg into `baseq3/agent/` and end it with `agent_quit`. Arguments that 
 quoted when the command line is merged. A single token is cut at `MAX_TOKEN_CHARS` (1024), but
 chaining cfg files keeps scripts readable. Always make sure no `quake3` process is left running
 (`pkill -x quake3`).
+
+### The same in every reference (`../quake`, `../quake2`, `../quake3`, `../rtcw`)
+
+The four reference repos keep one agent interface; this table is the same in each AGENTS.md, so keep
+them in step when one changes. Where a game differs, the cell says how.
+
+| Piece | Quake | Quake II | Quake III | RtCW |
+|---|---|---|---|---|
+| `agentshot.py` map run: `--map --pos --angles --weapon --skill --fov --nohud --settle --bench --pause --cmd --width --height --show --sound --timeout --out` | yes | yes | yes (`--skill` is the bots' skill) | yes |
+| `--demo` (timedemo + a capture) | yes | yes | yes | yes |
+| `--game` (a mission pack or mod beside the base folder) | `-game` | `game` | `fs_game` | `fs_game` |
+| `--ents`, `--ents-filter`, `--shot-at` (game time, s) | `sv.time` (map loads at 1.2) | level time (first frame 0.2) | since map start | since map start |
+| `--fixed` (runs repeat byte for byte) | `-agentstep` + 1/72 s | `fixedtime` MS | `-agentstep` MS | `-agentstep` MS |
+| `state` = the screenshot's frame, `bench_state` = end of the bench | yes | yes | yes | yes |
+| Headless Linux with no display | software and GL run (SDL offscreen) | soft runs offscreen; GL starts `xvfb-run` itself | starts `xvfb-run` itself | starts `xvfb-run` itself |
+| Commands `setpos getpos agent_when_ready agent_sleep agent_capture <png> [state.json] agent_bench agent_info agent_quit agent_ents agent_at agent_key agent_loadtimes` | yes | yes | yes | yes |
+| Pausing the world | vanilla `pause` (`pausable 1`) | vanilla `pause` | `agent_pause` | `agent_pause` |
+| Hiding the HUD | vanilla `viewsize 120` | `agent_hud 0` | vanilla `cg_draw2D 0` | vanilla `cg_draw2D 0` |
+| Game-specific extras | `--renderer soft\|gl` | `--renderer soft\|gl` | `--bots`, `--gametype`, `--maxfps`, `--windowed` | `--mp --team --class`, `--save/--load`, `agent_pregame`, `agent_team`, `--maxfps`, `--windowed` |
 
 ## Deviations from upstream id source
 
@@ -243,7 +301,17 @@ Agent tooling (debug aids, not original; none of it changes game or renderer beh
 - `sys_sdl.c` calls `Agent_Init` in `Sys_Init` and `Agent_Frame` after every `Com_Frame`.
 - `sdl_glimp.c`: `vid_hidden`; a hidden window with `r_fullscreen 1` keeps `glConfig.isFullscreen`
   set so it renders like the fullscreen game.
-- No id file was changed for the tooling, except the GE timing addition below.
+- `agent_game.c`: compiled into the qagame QVM (`Makefile.sdl` `GAME_SRC`) against the game's own
+  `g_local.h`. A QVM exports no symbols and writes files only in the game folder, so `agent_ents`
+  (`agent_sv.c`) runs the server console command `agent_game_ents` with the console redirected
+  (`Com_BeginRedirect`) and writes the JSON itself; the QVM prints floats as their bits (its
+  `sprintf` has no `%g`). `game/g_svcmds.c:ConsoleCommand` dispatches that command (marked
+  `SDL port`). Read-only.
+- `-agentstep` (opt-in): `sys_sdl.c` advances a fake clock once per main-loop pass and takes the
+  option out of the command line, and `unix/unix_shared.c:Sys_Milliseconds` returns the fake clock
+  while the option is on (marked `SDL port`). Without the option the clock is unchanged.
+- No other id file was changed for the tooling, except the GE timing addition below (whose
+  `sv.game` stage also starts `agent_at`'s clock).
 - GE timing addition (map-load stages, `agent_loadtimes`): `Agent_LoadStage` in `sdl/agent.c`, its prototype in `qcommon/qcommon.h`, and one-line calls marked `// GE timing addition` in `server/sv_init.c` (`SV_SpawnServer`), `client/cl_parse.c` (`CL_ParseGamestate`), `client/cl_main.c` (`CL_DownloadsComplete`, `CL_StartHunkUsers`) and `client/cl_cgame.c` (`CL_InitCGame` and the cgame's map syscalls). They read the clock only; game behaviour is unchanged.
 
 Engine edits (64-bit and toolchain; each marked `SDL port`):
@@ -277,6 +345,10 @@ Engine edits (64-bit and toolchain; each marked `SDL port`):
 - `renderer/qgl.h`: `USE_SDL` includes `<OpenGL/gl.h>` / `<GL/gl.h>` and uses `qgl_linked.h`.
 - `unix/unix_shared.c`: the C `Sys_SnapVector`/`fastftol` are used on all non-x86 builds (the Linux
   ones were in nasm).
+- `Makefile.sdl`: botlib is built with `-fno-tree-vectorize`: `l_memory.c:GetMemory` blocks are only
+  8-byte aligned and GCC's vectorizer stores 16 bytes aligned into them (`movaps`), a SIGSEGV in
+  `l_precomp.c:PC_Directive_define` when a map sets up the bots on x86_64 Linux (bots, and Team
+  Arena's menus, which go through the same precompiler).
 - Toolchain: lcc and q3asm are built with `-std=gnu89` and `_FORTIFY_SOURCE` off (for cpp's own
   `memmove`); `lcc/src/alloc.c` aligns its arenas for `long double` (16 bytes on x86_64; `q3rcc`
   crashed on x86_64 Linux). The QVMs are the same either way. The engine is built with

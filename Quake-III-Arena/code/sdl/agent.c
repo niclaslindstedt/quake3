@@ -39,6 +39,10 @@
 
 qboolean Agent_SV_SetPos( const vec3_t origin, const vec3_t angles );	// agent_sv.c
 qboolean Agent_SV_GetPos( vec3_t origin, vec3_t angles );
+int Agent_SV_WriteEnts( const char *path, const char *prefix );
+double Agent_SV_LevelTime( void );
+void Agent_SV_GameStarted( void );
+int Key_StringToKeynum( char *str );	// client/cl_keys.c
 
 #define MAX_PENDING		64
 #define AGENT_PATH		1024
@@ -344,12 +348,21 @@ static void Agent_Sleep_f( void ) {
 	Agent_Queue( atoi( Cmd_Argv( 1 ) ), Agent_ArgsAfter( 1 ) );
 }
 
+// agent_capture <file.png> [state.json]: with a second path, the state JSON of the same frame
+static char capture_state[MAX_OSPATH];
+
 static void Agent_Capture_f( void ) {
 	if ( Cmd_Argc() < 2 ) {
-		Com_Printf( "usage: agent_capture <file.png>\n" );
+		Com_Printf( "usage: agent_capture <file.png> [state.json]\n" );
 		return;
 	}
-	AgentRef_RequestCapture( Agent_ArgsAfter( 0 ) );	// written at the end of the next frame
+	if ( Cmd_Argc() == 3 ) {
+		AgentRef_RequestCapture( Cmd_Argv( 1 ) );	// written at the end of the next frame
+		Q_strncpyz( capture_state, Cmd_Argv( 2 ), sizeof( capture_state ) );
+	} else {
+		AgentRef_RequestCapture( Agent_ArgsAfter( 0 ) );
+		capture_state[0] = 0;
+	}
 	capture_wait = 0;
 }
 
@@ -396,6 +409,23 @@ static void Agent_Pause_f( void ) {
 
 	// cl_paused is CVAR_ROM for the console; the UI sets it the same way
 	Cvar_Set( "cl_paused", on ? "1" : "0" );
+}
+
+// presses and releases a key, as if typed (key names as for bind)
+static void Agent_Key_f( void ) {
+	int key;
+
+	if ( Cmd_Argc() != 2 ) {
+		Com_Printf( "usage: agent_key <key>\n" );
+		return;
+	}
+	key = Key_StringToKeynum( Cmd_Argv( 1 ) );
+	if ( key < 0 ) {
+		Com_Printf( "agent_key: unknown key %s\n", Cmd_Argv( 1 ) );
+		return;
+	}
+	Sys_QueEvent( 0, SE_KEY, key, qtrue, 0, NULL );
+	Sys_QueEvent( 0, SE_KEY, key, qfalse, 0, NULL );
 }
 
 static void Agent_Quit_f( void ) {
@@ -560,6 +590,9 @@ static void Agent_LoadAdd( const char *stage, double now ) {
 void Agent_LoadStage( const char *stage ) {
 	double now;
 
+	if ( !strcmp( stage, "sv.game" ) ) {
+		Agent_SV_GameStarted();	// agent_at's clock: the game's level.startTime
+	}
 	if ( !agent_loadtimes || !agent_loadtimes->integer ) {
 		return;
 	}
@@ -588,10 +621,82 @@ static void Agent_LoadFinish( void ) {
 	loading = qfalse;
 }
 
+/*
+=============================================================================
+Entities at a game time (agent_ents, agent_at): read-only, through sdl/agent_sv.c and
+sdl/agent_game.c inside the game QVM
+=============================================================================
+*/
+
+#define MAX_AT		32
+static struct { double time; char text[1024]; } at_queue[MAX_AT];
+static int		num_at;
+
+static void Agent_Ents_f( void ) {
+	char	path[MAX_OSPATH], prefix[MAX_STRING_CHARS];
+	int		n;
+
+	if ( Cmd_Argc() < 2 ) {
+		Com_Printf( "usage: agent_ents <file.json> [classname-prefix]\n" );
+		return;
+	}
+	Q_strncpyz( path, Cmd_Argv( 1 ), sizeof( path ) );
+	Q_strncpyz( prefix, Cmd_Argc() > 2 ? Cmd_Argv( 2 ) : "", sizeof( prefix ) );
+	n = Agent_SV_WriteEnts( path, prefix );
+	if ( n == -1 ) {
+		Com_Printf( "agent_ents: no local game is running (start a map first)\n" );
+	} else if ( n < 0 ) {
+		Com_Printf( "agent_ents: cannot write %s\n", path );
+	} else {
+		Com_Printf( "agent_ents: %i entities -> %s\n", n, path );
+	}
+}
+
+static void Agent_At_f( void ) {
+	if ( Cmd_Argc() < 3 ) {
+		Com_Printf( "usage: agent_at <seconds> <commands>\n" );
+		return;
+	}
+	if ( num_at == MAX_AT ) {
+		Com_Printf( "agent_at: too many pending (%i)\n", MAX_AT );
+		return;
+	}
+	at_queue[num_at].time = atof( Cmd_Argv( 1 ) );
+	Q_strncpyz( at_queue[num_at].text, Agent_ArgsAfter( 1 ), sizeof( at_queue[num_at].text ) );
+	num_at++;
+}
+
+// runs the queued commands whose time has come, in the order they were queued
+static void Agent_AtFrame( void ) {
+	double	now;
+	int		i, j;
+
+	if ( !num_at ) {
+		return;
+	}
+	now = Agent_SV_LevelTime();
+	if ( now < 0 ) {
+		return;
+	}
+	for ( i = 0; i < num_at; ) {
+		if ( now >= at_queue[i].time ) {
+			Cbuf_AddText( at_queue[i].text );
+			Cbuf_AddText( "\n" );
+			for ( j = i + 1; j < num_at; j++ ) {
+				at_queue[j - 1] = at_queue[j];
+			}
+			num_at--;
+			continue;
+		}
+		i++;
+	}
+}
+
 void Agent_Frame( void ) {
 	int i;
 
 	Agent_HookRenderer();
+	Agent_AtFrame();
 
 	if ( agentRef.frames == last_frames ) {
 		return;		// no frame was rendered this time around
@@ -607,9 +712,22 @@ void Agent_Frame( void ) {
 		Agent_BenchFrame();
 	}
 
+	if ( capture_state[0] && !AgentRef_CapturePending() ) {
+		FILE *f = fopen( capture_state, "w" );	// the frame just captured
+		if ( f ) {
+			fprintf( f, "{\n" );
+			Agent_WriteState( f );
+			fprintf( f, "\n}\n" );
+			fclose( f );
+		} else {
+			Com_Printf( "agent_capture: can't write %s\n", capture_state );
+		}
+		capture_state[0] = 0;
+	}
 	if ( AgentRef_CapturePending() && ++capture_wait > 100 ) {
 		Com_Printf( "agent_capture: the capture was not written (no frame reached the renderer)\n" );
 		AgentRef_CancelCapture();
+		capture_state[0] = 0;
 	}
 
 	// delayed commands
@@ -650,4 +768,7 @@ void Agent_Init( void ) {
 	Cmd_AddCommand( "agent_info", Agent_Info_f );
 	Cmd_AddCommand( "agent_pause", Agent_Pause_f );
 	Cmd_AddCommand( "agent_quit", Agent_Quit_f );
+	Cmd_AddCommand( "agent_key", Agent_Key_f );
+	Cmd_AddCommand( "agent_ents", Agent_Ents_f );
+	Cmd_AddCommand( "agent_at", Agent_At_f );
 }
