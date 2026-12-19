@@ -106,7 +106,10 @@ $(B)/engine/%.a:
 	@rm -f $@
 	@ar rcs $@ $^
 
-$(B)/engine/botlib/%.o: CFLAGS_EXTRA = -DBOTLIB
+# SDL port: no auto-vectorizing in botlib: l_memory.c:GetMemory blocks are only 8-byte aligned
+# and GCC's vectorizer stores 16 aligned bytes into them (movaps), a SIGSEGV in
+# l_precomp.c:PC_Directive_define when a map sets up the bots on x86_64 Linux
+$(B)/engine/botlib/%.o: CFLAGS_EXTRA = -DBOTLIB -fno-tree-vectorize
 
 $(B)/engine/%.o: $(CODE)/%.c
 	@mkdir -p $(dir $@)
@@ -186,7 +189,8 @@ GAME_SRC  = game/g_main game/g_syscalls.asm game/bg_misc game/bg_lib game/bg_pmo
             game/ai_chat game/ai_cmd game/ai_vcmd game/g_active game/g_arenas game/g_bot \
             game/g_client game/g_cmds game/g_combat game/g_items game/g_mem game/g_misc \
             game/g_missile game/g_mover game/g_session game/g_spawn game/g_svcmds game/g_target \
-            game/g_team game/g_trigger game/g_utils game/g_weapon
+            game/g_team game/g_trigger game/g_utils game/g_weapon \
+            sdl/agent_game
 CGAME_SRC = cgame/cg_main cgame/cg_syscalls.asm game/bg_misc game/bg_pmove game/bg_slidemove \
             game/bg_lib game/q_math game/q_shared cgame/cg_consolecmds cgame/cg_draw \
             cgame/cg_drawtools cgame/cg_effects cgame/cg_ents cgame/cg_event cgame/cg_info \

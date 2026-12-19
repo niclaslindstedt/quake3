@@ -448,6 +448,15 @@ qboolean	ConsoleCommand( void ) {
 
 	trap_Argv( 0, cmd, sizeof( cmd ) );
 
+	// SDL port: agent tooling, the engine's agent_ents (sdl/agent_game.c; read-only)
+	if ( Q_stricmp (cmd, "agent_game_ents") == 0 ) {
+		void Agent_Game_Ents( const char *prefix );
+		char	prefix[MAX_TOKEN_CHARS];
+		trap_Argv( 1, prefix, sizeof( prefix ) );
+		Agent_Game_Ents( prefix );
+		return qtrue;
+	}
+
 	if ( Q_stricmp (cmd, "entitylist") == 0 ) {
 		Svcmd_EntityList_f();
 		return qtrue;
